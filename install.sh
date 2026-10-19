@@ -7,7 +7,7 @@
 #
 # Usage:
 #   ./install.sh            # 全部入れる
-#   ./install.sh gsheet     # 名前で絞る
+#   ./install.sh show-me    # 名前で絞る
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
