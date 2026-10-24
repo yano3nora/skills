@@ -25,7 +25,9 @@ cd ~/git/yano3nora/skills
 
 - `skills/<name>/` を `~/.claude/skills/<name>` と `~/.codex/skills/<name>` へコピーする
 - `skills/<name>/scripts/*` を `~/.local/bin/` へコピーする
-- 既存ファイルは `.bak.YYYYMMDDHHMMSS` に退避する。中身が同じなら触らない
+- 既存の skill は削除して置き換える。理由: `.bak` を残すと Agent の skill 一覧に乗る
+- `~/.local/bin/` の既存ファイルは `.bak.YYYYMMDDHHMMSS` に退避する
+- どちらも中身が同じなら触らない
 
 入れた後は Claude Code / Codex を再起動する。skill ごとの追加設定は各 `skills/<name>/README.md` を読む。
 

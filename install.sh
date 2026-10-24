@@ -2,7 +2,8 @@
 # install.sh - skills/* を Claude Code と Codex の skills ディレクトリへコピーする。
 # skills/*/scripts/ 配下のコマンドは ~/.local/bin へコピーする。
 # symlink は使わない。理由: Windows の symlink は開発者モードか管理者権限が要る。
-# 既存ファイルは .bak.YYYYMMDDHHMMSS に退避する。中身が同じなら触らない。
+# skill は既存を削除して置き換える。scripts の既存ファイルは .bak.YYYYMMDDHHMMSS に退避する。
+# どちらも中身が同じなら触らない。
 # bash 3.2 で書く。理由: macOS の /bin/bash と Windows の git bash の両方で動かす。
 #
 # Usage:
@@ -44,6 +45,35 @@ place_path() {
   info "installed: $dest"
 }
 
+# skill は退避せず置き換える。理由: skills ディレクトリに .bak を残すと Agent が別 skill として読む。
+replace_skill() {
+  local src="$1"
+  local dest="$2"
+  local old
+
+  mkdir -p "$(dirname "$dest")"
+
+  # 旧版の install.sh が残した退避を消す。
+  for old in "$dest".bak.*; do
+    [[ -e "$old" || -L "$old" ]] || continue
+    rm -rf "$old"
+    info "removed: $old"
+  done
+
+  if [[ -d "$dest" && ! -L "$dest" ]] && diff -rq "$src" "$dest" >/dev/null 2>&1; then
+    info "unchanged: $dest"
+    return 0
+  fi
+
+  # symlink はリンクだけ消える。dotfiles 側の実体は残る。
+  if [[ -e "$dest" || -L "$dest" ]]; then
+    rm -rf "$dest"
+  fi
+
+  cp -R "$src" "$dest"
+  info "installed: $dest"
+}
+
 install_skill() {
   local name="$1"
   local src="$ROOT/skills/$name"
@@ -52,7 +82,7 @@ install_skill() {
   [[ -f "$src/SKILL.md" ]] || die "skill not found: $name"
 
   for dir in "${SKILL_DIRS[@]}"; do
-    place_path "$src" "$dir/$name"
+    replace_skill "$src" "$dir/$name"
   done
 
   # scripts/ は skill 本体にも残す。理由: SKILL.md から相対で読めるようにしておく。
