@@ -80,10 +80,11 @@ Agent 向けの使い方は `SKILL.md`。このファイルは人間向けのセ
     m365xl meta 'https://<tenant>.sharepoint.com/...'
     ```
 
-    Windows は PowerShell からも確認する。Codex はこの経路で呼ぶ。`meta` が返した `ref` を使う
+    Windows は PowerShell からも確認する。Codex はこの経路で呼ぶ。引数は JSON 配列のファイルで渡す。
+    エディタで `args.json` に `["meta", "https://<tenant>.sharepoint.com/..."]` と書いてから呼ぶ
 
     ```powershell
-    m365xl get <ref> 'Sheet1!A1:C3'
+    m365xl '@args.json'
     ```
 
 ## 利用者向け: 使い方
@@ -101,7 +102,14 @@ m365xl api  GET '<ref>/workbook/tables'        # 生 API
 - 他の人がファイルを開いていても、共同編集として書ける。相手がファイルをロックしているときは拒否される
 - 書いた値は、開いている画面に再読み込みなしで出る。出ないときはページを再読み込みする。理由: 長く開いたままのタブは接続が切れている
 - 扱えるのは `.xlsx` 系だけ。`.xls` と、個人用 Microsoft アカウントの OneDrive は扱えない
-- Windows の PowerShell から呼ぶときは、引数に `&` `|` `<` `>` `^` `%` `"` を入れない。理由: `m365xl.cmd` を通ると、cmd がその文字をコマンドとして解釈する
+- Windows の PowerShell から呼ぶときは、引数を JSON 配列のファイルに書き、`m365xl '@<args.json>'` で渡す。理由: `m365xl.cmd` を通ると、cmd が引数の `&` や `%` を命令として解釈する
+    - ファイルはエディタで作る。PowerShell のコマンドに JSON を埋め込まない。理由: PowerShell の引用符の規則で中身が壊れる
+    - ファイルの中身の例: `["get", "<ref>", "Sheet1!A1:C3"]`
+
+    ```powershell
+    m365xl '@args.json'
+    ```
+
 
 ## 管理者向け: アプリを登録する
 
@@ -125,9 +133,10 @@ Microsoft Entra 管理センターで 1 回だけ行う。アプリは組織で 
 
 ## 設計メモ
 
-- 実行時の依存は `curl` 7.76 以上と `jq` だけ。理由: Windows でも SDK 無しで動かす
+- 実行時の依存は `curl` 7.76 以上と `jq` 1.7 以上だけ。理由: Windows でも SDK 無しで動かす
 - `scripts/m365xl` は bash 3.2 で書く。理由: macOS の `/bin/bash` と git bash の両方で動かす
 - `scripts/m365xl.cmd` は PowerShell / cmd からの入口。Windows の Codex は PowerShell でコマンドを実行する
+    - この経路では、引数の全体を `@<args.json>` で渡す。理由: cmd は `.cmd` の引数を再解釈するので、外から来た値をコマンド行に置けない
 - 認可は委任権限のデバイスコード方式。理由: secret を配らずに済み、編集履歴が本人の名前で残る
 - scope は `Files.ReadWrite.All`。理由: `Files.ReadWrite` は本人の OneDrive だけで、SharePoint の共有ファイルに届かない
 - access token は期限まで cache し、切れたら refresh token で更新する

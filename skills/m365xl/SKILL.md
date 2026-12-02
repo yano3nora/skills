@@ -35,7 +35,7 @@ m365xl meta <url|ref>                          # ref と、sheet 名・使用範
 m365xl get  <ref> 'Sheet1!A1:C10'              # 値と数式
 m365xl get  <ref> 'Sheet1'                     # 使用範囲の全体
 m365xl set  <ref> 'Sheet1!B5' '[["Completed"]]'
-m365xl api  POST "<ref>/workbook/worksheets/Sheet1/range(address='A5:C5')/insert" '{"shift":"Down"}'
+m365xl api  POST "<ref>/workbook/worksheets/Sheet1/range(address='5:5')/insert" '{"shift":"Down"}'
 ```
 
 ## 手順
@@ -71,12 +71,16 @@ m365xl api  POST "<ref>/workbook/worksheets/Sheet1/range(address='A5:C5')/insert
     - values / body は 3 つ目の引数か `@<file>` で渡す。`<<<` や `<` の stdin は使わない
     - `dangerouslyDisableSandbox` は使わない
 - 大きな values はファイルに書き、`@<file>` で渡す
-- Windows の Codex は PowerShell で `m365xl.cmd` を呼ぶ。次の 3 つを守る
-    - JSON はファイルに UTF-8 で書き、`'@<file>'` で渡す。理由: 引数の JSON は PowerShell → cmd → bash で引用符が壊れる
-    - ファイルは URL ではなく ref で渡す。URL から ref を得る `meta` だけは、ユーザに実行を頼む。理由: cmd が URL の `&` をコマンド区切りと解釈する
-    - 日本語をコマンド引数に入れない。range の sheet 名だけは可
-    - どの引数にも `&` `|` `<` `>` `^` `%` `"` を入れない。sheet 名、`@<file>` の path、`api` の path が対象。理由: cmd がその文字をコマンドとして解釈する
-    - その文字を含む sheet 名のファイルは扱わない。ユーザに伝えて止める
+- Windows の Codex は PowerShell で `m365xl.cmd` を呼ぶ。引数は必ずファイルで渡す
+    - 引数を並べた JSON 配列を UTF-8 でファイルに書き、`m365xl '@<args.json>'` で呼ぶ。この形だけを使う
+    - 例: ファイルの中身は `["set", "drives/<driveId>/items/<itemId>", "集計!B5", [["完了"]]]`。呼び出しは `m365xl '@C:\Users\<name>\<project>\tmp\args.json'`
+    - values と body は文字列にせず、JSON のまま配列に入れる
+    - ファイルは、ファイルを書く tool で作る。PowerShell のコマンドに JSON を埋め込まない。理由: PowerShell の引用符の規則で中身が壊れる
+    - 呼び出しごとに新しいファイル名にする。理由: 書き込みに失敗したとき、前回の引数で実行しない
+    - URL、sheet 名、日本語は、すべてファイルの中に書く。コマンド行に直接書かない
+    - 理由: cmd が引数の `&` や `%` を命令として解釈する。sheet 名や URL は外から来た値なので、命令になり得る
+    - ファイルの path は英数字と `\` `:` `.` `_` `-` だけにする。先頭の `@` は PowerShell の splatting なので引用符で囲む
+    - macOS と git bash では、この形は要らない
 - 通信は 60 秒で打ち切り、`curl: (28)` で終了する。自動 retry はしない
     - 打ち切り後に再実行するときは、先に `get` で結果を確認する。打ち切り後もサーバ側で処理が続くことがある
     - 結果を確認できない `api` の POST は再実行しない。ユーザに判断を委ねる

@@ -24,6 +24,7 @@ Usage:
   m365xl get  <file> <range>                 値と数式を取得
   m365xl set  <file> <range> [values]        range だけを上書き
   m365xl api  <METHOD> <path> [body]         生 API。path は v1.0/ 以下
+  m365xl @<args.json>                        引数の全体を JSON 配列のファイルから読む
 
   <file>    ブラウザの URL か、meta が返す ref (drives/<driveId>/items/<itemId>)
             URL は共有リンクか、アドレスバーの Doc.aspx?sourcedoc=... 形式
@@ -35,13 +36,17 @@ Usage:
   values    2 次元配列の JSON。例: '[["a","b"],["c","d"]]'。数式は "=SUM(A1:A3)" の文字列で渡す
             null のセルは変更しない。"" のセルは消す
             values / body を省略すると stdin から読む。@<file> でファイルから読む
+  args.json 上の各引数を並べた JSON 配列。UTF-8 で書く。values と body は文字列にせず、JSON のまま書ける
+            例: ["set", "drives/<driveId>/items/<itemId>", "Sheet1!B5", [["Completed"]]]
+            Windows の PowerShell から呼ぶときは、常にこの形を使う
 
 Example:
   m365xl meta 'https://<tenant>.sharepoint.com/:x:/g/...'
   m365xl get  drives/<driveId>/items/<itemId> 'Sheet1!A1:C10'
   m365xl set  drives/<driveId>/items/<itemId> 'Sheet1!B5' '[["Completed"]]'
   m365xl set  drives/<driveId>/items/<itemId> 'Sheet1!A2' @values.json
-  m365xl api  POST "drives/<driveId>/items/<itemId>/workbook/worksheets/Sheet1/range(address='A5:C5')/insert" '{"shift":"Down"}'
+  m365xl api  POST "drives/<driveId>/items/<itemId>/workbook/worksheets/Sheet1/range(address='5:5')/insert" '{"shift":"Down"}'
+  m365xl @args.json
 USAGE
 }
 
@@ -355,7 +360,34 @@ cmd_set() {
   printf '%s' "$out" | jq -cb '{address, rowCount, columnCount}'
 }
 
+# load_args <file>: JSON 配列を ARGS に入れる。文字列でない要素は compact JSON の文字列にする。
+# 理由: Windows は PowerShell → cmd → bash と経由し、cmd が引数の & や % を命令として解釈する。
+# ファイルで渡せば、コマンド行に残るのは Agent が決めた path だけになる。日本語の文字化けも起きない。
+# 改行と NUL を含む要素は拒否する。理由: 1 行 1 要素で読む。bash は NUL を保持できない。
+# 配列は 1 つだけ受ける。理由: jq は並んだ JSON を順に読むので、2 つ目の配列が引数を足せてしまう。
+# ファイルはリダイレクトで開く。理由: - で始まる名前を cat の option にしない。
+load_args() {
+  local file="$1" input lines line
+  input="$( { cat < "$file"; } 2>/dev/null)" || die "引数ファイルを読めない: $file"
+  input="${input#$'\xEF\xBB\xBF'}"
+  lines="$(printf '%s' "$input" | jq -rbs '
+    if length == 1 and (.[0] | type == "array" and length > 0) then .[0][] else error("not a single array") end
+    | if type == "string" then . else tojson end
+    | if (explode | any(. == 0 or . == 10 or . == 13)) then error("control character in argument") else . end
+    | "x" + .' 2>/dev/null)" || die "引数ファイルが、改行を含まない引数の JSON 配列 1 つではない: $file"
+  ARGS=()
+  # 各行の先頭に x を付けて読む。理由: 空文字の引数を、末尾でも落とさない。
+  while IFS= read -r line; do
+    ARGS+=("${line#x}")
+  done <<< "$lines"
+}
+
 main() {
+  if [[ $# -eq 1 && "$1" == @?* ]]; then
+    load_args "${1#@}"
+    set -- "${ARGS[@]}"
+  fi
+
   if [[ $# -lt 1 || "$1" == "-h" || "$1" == "--help" || "$1" == "help" ]]; then
     usage
     return 0
