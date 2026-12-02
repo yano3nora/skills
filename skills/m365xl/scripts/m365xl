@@ -1,0 +1,428 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# m365xl - SharePoint / OneDrive 上の Excel を、セル範囲だけ読み書きする。
+# Microsoft Graph の workbook API を curl で直接叩く。ファイル全体の download / upload はしない。
+# 理由: 全体の置き換えは、同時編集中の他人の変更と、ライブラリが扱えない図形やピボットを壊す。
+# 認可は委任権限のデバイスコード方式。理由: secret を配らずに済み、編集履歴が本人の名前で残る。
+# 初期設定は同じ skill の README.md を参照。
+# bash 3.2 で書く。理由: macOS の /bin/bash と Windows の git bash の両方で動かす。
+
+readonly GRAPH_BASE="https://graph.microsoft.com/v1.0"
+readonly LOGIN_BASE="https://login.microsoftonline.com"
+# Files.ReadWrite.All にする。理由: Files.ReadWrite は本人の OneDrive だけで、SharePoint の共有ファイルに届かない。
+readonly SCOPE="https://graph.microsoft.com/Files.ReadWrite.All offline_access"
+readonly CONFIG_DIR="$HOME/.config/m365xl"
+readonly CONFIG_FILE="$CONFIG_DIR/config.json"
+readonly TOKEN_FILE="$CONFIG_DIR/token.json"
+
+usage() {
+  cat <<'USAGE'
+Usage:
+  m365xl login                               デバイスコードでログイン (人間が terminal で実行)
+  m365xl meta <file>                         ファイルの ref と、sheet 名・使用範囲の一覧
+  m365xl get  <file> <range>                 値と数式を取得
+  m365xl set  <file> <range> [values]        range だけを上書き
+  m365xl api  <METHOD> <path> [body]         生 API。path は v1.0/ 以下
+
+  <file>    ブラウザの URL か、meta が返す ref (drives/<driveId>/items/<itemId>)
+            URL は共有リンクか、アドレスバーの Doc.aspx?sourcedoc=... 形式
+  <range>   'Sheet1!A1:C10' 形式。sheet 名は日本語でもよい
+            get は sheet 名だけも受ける。そのときは使用範囲の全体を返す
+            set は単一セルも受ける。そのときはそこを左上として values の形に書く
+            set に A1:B2 形式の範囲を渡すときは、values の行列数を範囲に合わせる
+            set は列全体・行全体・名前付き範囲を受けない
+  values    2 次元配列の JSON。例: '[["a","b"],["c","d"]]'。数式は "=SUM(A1:A3)" の文字列で渡す
+            null のセルは変更しない。"" のセルは消す
+            values / body を省略すると stdin から読む。@<file> でファイルから読む
+
+Example:
+  m365xl meta 'https://<tenant>.sharepoint.com/:x:/g/...'
+  m365xl get  drives/<driveId>/items/<itemId> 'Sheet1!A1:C10'
+  m365xl set  drives/<driveId>/items/<itemId> 'Sheet1!B5' '[["Completed"]]'
+  m365xl set  drives/<driveId>/items/<itemId> 'Sheet1!A2' @values.json
+  m365xl api  POST "drives/<driveId>/items/<itemId>/workbook/worksheets/Sheet1/range(address='A5:C5')/insert" '{"shift":"Down"}'
+USAGE
+}
+
+die() {
+  printf '❌ %s\n' "$*" >&2
+  exit 1
+}
+
+# jq に -b を付ける。理由: Windows 版 jq は CRLF を出し、$(...) は LF しか除かないので値に CR が残る。
+uri_encode() {
+  jq -rbn --arg s "$1" '$s | @uri'
+}
+
+# tenant_id は URL の path に入るので文字種を絞る。
+# ${CONFIG_FILE} と書く。理由: bash 3.2 は直後の全角文字を変数名の一部と読む。
+load_config() {
+  [[ -r "$CONFIG_FILE" ]] \
+    || die "設定が無い: ${CONFIG_FILE}。tenant_id と client_id を書いた JSON をそこに置く。手順: m365xl skill の README.md"
+  TENANT_ID="$(jq -rb '.tenant_id // empty' "$CONFIG_FILE" 2>/dev/null)" || die "設定を parse できない: ${CONFIG_FILE}"
+  CLIENT_ID="$(jq -rb '.client_id // empty' "$CONFIG_FILE" 2>/dev/null)" || die "設定を parse できない: ${CONFIG_FILE}"
+  local id_re='^[A-Za-z0-9.-]+$'
+  [[ "$TENANT_ID" =~ $id_re && "$CLIENT_ID" =~ $id_re ]] \
+    || die "設定の tenant_id か client_id が不正: ${CONFIG_FILE}"
+}
+
+# token_post <grant_type> <秘密の field 名> <秘密の値> [追加の field...]
+# 秘密の値は stdin で curl に渡す。理由: プロセス引数は他のプロセスから見える。
+# curl は常に -q を先頭に付ける。理由: 利用者の ~/.curlrc に trace があると、token がログに残る。
+# --fail は付けない。理由: 認可待ちは 400 で返り、body の error を読んで分岐する。
+token_post() {
+  local grant="$1" secret_field="$2" secret="$3"
+  shift 3
+  local -a extra_args=()
+  local field
+  for field in "$@"; do
+    extra_args+=(--data-urlencode "$field")
+  done
+  printf '%s' "$secret" | curl -q -sS --connect-timeout 10 --max-time 60 -X POST \
+    --data-urlencode "client_id=$CLIENT_ID" \
+    --data-urlencode "grant_type=$grant" \
+    --data-urlencode "${secret_field}@-" \
+    ${extra_args[@]+"${extra_args[@]}"} \
+    "$LOGIN_BASE/$TENANT_ID/oauth2/v2.0/token"
+}
+
+# save_token <token 応答> [keep]
+# 一時ファイルに書いてから mv する。理由: 書き込み途中で止まると token.json が壊れ、再ログインが要る。
+# keep を付けると、応答に refresh token が無いときに今の token.json の値を残す。
+# login では付けない。理由: 別の設定で取った旧 token を、新しい設定の token として残さない。
+# 旧値は --slurpfile で読む。理由: jq の引数に秘密の値を出さない。
+# tenant_id と client_id も書く。理由: 設定を変えた後に、旧設定の token を送らない。
+save_token() {
+  local response="$1" keep="${2:-}"
+  local now tmp
+  local -a old_args=(--argjson old '[]')
+  now="$(date +%s)"
+  mkdir -p "$CONFIG_DIR"
+  if [[ "$keep" == "keep" && -r "$TOKEN_FILE" ]]; then
+    old_args=(--slurpfile old "$TOKEN_FILE")
+  fi
+  tmp="$(umask 077 && mktemp "$CONFIG_DIR/token.XXXXXX")" || die "token を保存できない: ${CONFIG_DIR}"
+  if ! printf '%s' "$response" | jq -cb --argjson now "$now" --arg tenant "$TENANT_ID" --arg client "$CLIENT_ID" "${old_args[@]}" \
+    '{tenant_id: $tenant, client_id: $client, access_token, refresh_token: (.refresh_token // $old[0].refresh_token), expires_at: ($now + (.expires_in // 3600))}' > "$tmp"; then
+    rm -f "$tmp"
+    die "token の応答を parse できない"
+  fi
+  # 失敗を明示的に扱う。理由: $(...) || exit 1 の中では set -e が効かない。
+  if ! mv "$tmp" "$TOKEN_FILE"; then
+    rm -f "$tmp"
+    die "token を保存できない: ${TOKEN_FILE}"
+  fi
+}
+
+token_error() {
+  printf '%s' "$1" | jq -rb '.error_description // .error // "不明なエラー"' 2>/dev/null || printf '%s' "$1"
+}
+
+# access token は期限の 2 分前まで cache を使い、それ以降は refresh token で更新する。
+# 理由: 1 コマンドごとの token 往復を省く。refresh token は使うたびに新しい値へ置き換わる。
+access_token() {
+  [[ -r "$TOKEN_FILE" ]] || die "ログインしていない。ユーザが terminal で m365xl login を実行する"
+  local now token refresh response
+  now="$(date +%s)"
+  jq -eb --arg tenant "$TENANT_ID" --arg client "$CLIENT_ID" '.tenant_id == $tenant and .client_id == $client' "$TOKEN_FILE" > /dev/null 2>&1 \
+    || die "token が今の設定のものではない。ユーザが terminal で m365xl login を実行する"
+  token="$(jq -rb --argjson now "$now" 'select((.expires_at // 0) > $now + 120) | .access_token // empty' "$TOKEN_FILE" 2>/dev/null)" \
+    || die "token を parse できない: ${TOKEN_FILE}。m365xl login をやり直す"
+  if [[ -z "$token" ]]; then
+    refresh="$(jq -rb '.refresh_token // empty' "$TOKEN_FILE")"
+    [[ -n "$refresh" ]] || die "refresh token が無い。ユーザが terminal で m365xl login を実行する"
+    response="$(token_post refresh_token refresh_token "$refresh" "scope=$SCOPE")" \
+      || die "token の更新で通信に失敗した"
+    token="$(printf '%s' "$response" | jq -rb '.access_token // empty' 2>/dev/null)" || token=""
+    [[ -n "$token" ]] \
+      || die "token の更新に失敗した。ユーザが terminal で m365xl login を実行する: $(token_error "$response")"
+    save_token "$response" keep
+  fi
+  printf '%s' "$token"
+}
+
+# Authorization header は 600 の一時ファイルで curl に渡す。理由: プロセス引数は他のプロセスから見える。
+# 置き場は CONFIG_DIR にする。理由: Windows は 600 が効かず、保護はユーザ profile の ACL に頼る。
+# @ 付きの引数にしない。理由: git bash は @ で始まる引数の path を Windows 形式に変換しない。
+# || exit 1 を付ける。理由: bash 3.2 は $(...) の中で set -e が効かず、die が subshell しか終了させない。
+init_auth() {
+  local token
+  token="$(access_token)" || exit 1
+  AUTH_CONFIG="$(umask 077 && mktemp "$CONFIG_DIR/auth.XXXXXX")" || die "一時ファイルを作れない: ${CONFIG_DIR}"
+  # AUTH_CONFIG は global にする。理由: EXIT trap は関数の外で走る。
+  trap 'rm -f "$AUTH_CONFIG"' EXIT
+  printf 'header = "Authorization: Bearer %s"\n' "$token" > "$AUTH_CONFIG"
+}
+
+# graph <METHOD> <path> [body]: 応答の body を stdout に出し、curl の終了コードを返す。
+# --fail-with-body: エラー時も API の JSON を出し、非 0 で終了する。
+# body は stdin で渡す。理由: 大きな values は引数の長さ上限を超える。Windows は 32k 文字が上限。
+# 自動 retry はしない。理由: api の POST は冪等ではなく、retry で行が重複する。
+graph() {
+  local method="$1" path="$2" body="${3:-}"
+  if [[ -n "$body" ]]; then
+    printf '%s' "$body" | curl -q -sS --fail-with-body --connect-timeout 10 --max-time 60 \
+      -K "$AUTH_CONFIG" -X "$method" -H "Content-Type: application/json" --data-binary @- \
+      "$GRAPH_BASE/$path"
+  else
+    curl -q -sS --fail-with-body --connect-timeout 10 --max-time 60 \
+      -K "$AUTH_CONFIG" -X "$method" "$GRAPH_BASE/$path" < /dev/null
+  fi
+}
+
+# API のエラー JSON をそのまま返す。理由: Agent が error.code を読んで次の手を決める。
+graph_fail() {
+  printf '%s\n' "$1" >&2
+  exit 1
+}
+
+# resolve_ref <file>: REF に drives/<driveId>/items/<itemId> を入れる。
+# URL は shares API で解決する。理由: ユーザはブラウザの URL をそのまま貼る。
+# 共有リンクと、アドレスバーの Doc.aspx?sourcedoc=... の両方が解決できる。後者は Graph の文書に無く、実テナントで確かめた。
+# 正規表現は変数に置く。理由: bash は [[ =~ ]] の右辺を引用符で囲むと文字列一致になる。
+resolve_ref() {
+  local input="$1"
+  local ref_re='^drives/[A-Za-z0-9!_-]+/items/[A-Za-z0-9!_-]+$'
+  if [[ "$input" =~ $ref_re ]]; then
+    REF="$input"
+    return 0
+  fi
+  [[ "$input" == https://* ]] || die "ファイルは URL か ref (drives/<driveId>/items/<itemId>) で指定する: $input"
+  local share_id out
+  share_id="$(jq -rbn --arg s "$input" '"u!" + ($s | @base64 | gsub("=+$"; "") | gsub("/"; "_") | gsub("\\+"; "-"))')"
+  out="$(graph GET "shares/$share_id/driveItem")" || graph_fail "$out"
+  REF="$(printf '%s' "$out" | jq -rb '"drives/\(.parentReference.driveId)/items/\(.id)"')"
+  [[ "$REF" =~ $ref_re ]] || die "URL から ref を解決できない: $out"
+}
+
+# split_range <range>: SHEET と ADDRESS に分ける。'!' が無ければ ADDRESS は空。
+# address は path の引用符の中に入るので文字種を絞る。
+split_range() {
+  local range="$1"
+  if [[ "$range" == *'!'* ]]; then
+    SHEET="${range%!*}"
+    ADDRESS="${range##*!}"
+    [[ -n "$ADDRESS" ]] || die "range の address が空: $range"
+  else
+    SHEET="$range"
+    ADDRESS=""
+  fi
+  # Excel が空白入りの sheet 名に付ける引用符を外す。
+  if [[ "$SHEET" == \'*\' && ${#SHEET} -ge 2 ]]; then
+    SHEET="${SHEET:1:${#SHEET}-2}"
+    SHEET="${SHEET//\'\'/\'}"
+  fi
+  [[ -n "$SHEET" ]] || die "range の sheet 名が空: $range"
+  [[ "$SHEET" != *:* ]] || die "range に sheet 名を付ける。例: 'Sheet1!${range}'"
+  # curl が path の . と .. を正規化し、別の API を呼ぶ。
+  [[ "$SHEET" != "." && "$SHEET" != ".." ]] || die "この sheet 名は扱えない: ${SHEET}。api で sheet の id を使う"
+  local address_re='^[A-Za-z0-9:$]+$'
+  if [[ -n "$ADDRESS" ]]; then
+    [[ "$ADDRESS" =~ $address_re ]] || die "address は A1 形式で指定する: $ADDRESS"
+  fi
+}
+
+sheet_path() {
+  printf '%s/workbook/worksheets/%s' "$REF" "$(uri_encode "$SHEET")"
+}
+
+# json_input <argc> <arg>: 引数があればそれを、無ければ stdin を返す。
+# 有無は文字数ではなく個数で判定する。理由: 明示した '' を stdin 読みに化けさせない。
+# @<file> はファイルを読む。理由: Windows の Codex は PowerShell → cmd → bash と経由し、JSON を引数で渡すと引用符が壊れる。
+# 先頭の UTF-8 BOM は除く。理由: Windows のツールは BOM 付きで書くことがあり、jq が parse に失敗する。
+json_input() {
+  local input
+  if (( $1 >= 3 )); then
+    input="$2"
+    if [[ "$input" == @?* ]]; then
+      local file="${input#@}"
+      input="$(cat "$file" 2>/dev/null)" || die "ファイルを読めない: $file"
+      input="${input#$'\xEF\xBB\xBF'}"
+    fi
+  else
+    input="$(cat)"
+  fi
+  [[ -n "${input//[[:space:]]/}" ]] || die "JSON を引数か stdin で渡す"
+  printf '%s' "$input"
+}
+
+# set_request <address> <values の JSON>: {address, body} を返す。
+# 単一セルは values の形に広げる。A1:B2 形式の範囲は values と行列数を照合する。それ以外の address は拒否する。
+# 理由: Graph は行列数が違う入力を範囲全体に写すことがあり、意図しないセルを上書きする。
+# 列全体・行全体・名前付き範囲は行列数を照合できない。
+# formulas で送る。理由: 定数も数式も同じ配列で書け、"=..." が数式として評価される。
+set_request() {
+  printf '%s' "$2" | jq -cb --arg addr "$1" '
+    def col2n: explode | reduce .[] as $c (0; . * 26 + ($c - 64));
+    def n2col: if . <= 0 then "" else (((. - 1) / 26 | floor) | n2col) + ([((. - 1) % 26) + 65] | implode) end;
+    if type == "array" and length > 0 and all(.[]; type == "array")
+       and (map(length) | unique | length == 1) and (.[0] | length > 0)
+    then . else error("not a rectangular 2D array") end
+    | length as $rows | (.[0] | length) as $cols
+    | ($addr | ascii_upcase | gsub("\\$"; "")) as $a
+    | ($a | capture("^(?<c1>[A-Z]+)(?<r1>[0-9]+):(?<c2>[A-Z]+)(?<r2>[0-9]+)$")? // null) as $box
+    | if $box == null and ($a | test("^[A-Z]{1,3}[0-9]+$") | not) then error("address is not a cell or a box")
+      elif $box != null and (
+        ((($box.r2 | tonumber) - ($box.r1 | tonumber)) | fabs) + 1 != $rows
+        or ((($box.c2 | col2n) - ($box.c1 | col2n)) | fabs) + 1 != $cols
+      ) then error("shape mismatch") else . end
+    | {
+        address: (
+          if ($a | test("^[A-Z]{1,3}[0-9]+$")) and ($rows > 1 or $cols > 1) then
+            ($a | capture("^(?<c>[A-Z]+)(?<r>[0-9]+)$")) as $m
+            | "\($a):\(($m.c | col2n) + $cols - 1 | n2col)\(($m.r | tonumber) + $rows - 1)"
+          else $a end
+        ),
+        body: {formulas: .}
+      }' 2>/dev/null
+}
+
+cmd_login() {
+  local response device_code interval expires deadline error
+  response="$(curl -q -sS --connect-timeout 10 --max-time 60 -X POST \
+    --data-urlencode "client_id=$CLIENT_ID" \
+    --data-urlencode "scope=$SCOPE" \
+    "$LOGIN_BASE/$TENANT_ID/oauth2/v2.0/devicecode" < /dev/null)" || die "device code の取得で通信に失敗した"
+  device_code="$(printf '%s' "$response" | jq -rb '.device_code // empty' 2>/dev/null)" || device_code=""
+  [[ -n "$device_code" ]] || die "device code の取得に失敗した: $(token_error "$response")"
+  printf '%s' "$response" \
+    | jq -rb '"ブラウザで \(.verification_uri) を開き、コード \(.user_code) を入力する。完了を待っている…"' >&2
+  interval="$(printf '%s' "$response" | jq -rb '.interval // 5')"
+  expires="$(printf '%s' "$response" | jq -rb '.expires_in // 900')"
+  deadline=$(( $(date +%s) + expires ))
+
+  while (( $(date +%s) < deadline )); do
+    sleep "$interval"
+    response="$(token_post 'urn:ietf:params:oauth:grant-type:device_code' device_code "$device_code")" \
+      || die "token の取得で通信に失敗した"
+    if [[ -n "$(printf '%s' "$response" | jq -rb '.access_token // empty' 2>/dev/null)" ]]; then
+      save_token "$response"
+      printf 'ログインした。token: %s\n' "$TOKEN_FILE" >&2
+      return 0
+    fi
+    error="$(printf '%s' "$response" | jq -rb '.error // empty' 2>/dev/null)" || error=""
+    case "$error" in
+      authorization_pending) ;;
+      slow_down) interval=$(( interval + 5 )) ;;
+      *) die "ログインに失敗した: $(token_error "$response")" ;;
+    esac
+  done
+  die "ログインが時間切れになった。m365xl login をやり直す"
+}
+
+# sheet ごとに使用範囲を 1 回ずつ取る。理由: 書き込み前に Agent がデータの位置を知る必要がある。
+# $select で必要な項目だけ受け取る。理由: 既定の応答は使用範囲の全セルを含み、大きな sheet で遅い。
+# 使用範囲は sheet の id で呼ぶ。理由: sheet 名が . や .. だと、curl が path を正規化して別の API を呼ぶ。
+cmd_meta() {
+  local item sheets list used id name
+  local rows='[]'
+  item="$(graph GET "$REF?\$select=name,webUrl,lastModifiedDateTime")" || graph_fail "$item"
+  sheets="$(graph GET "$REF/workbook/worksheets?\$select=id,name")" || graph_fail "$sheets"
+  # id と name を 1 行ずつ交互に出す。
+  list="$(printf '%s' "$sheets" | jq -rb '.value[] | .id, .name')" || die "sheet の一覧を parse できない: $sheets"
+  while IFS= read -r id && IFS= read -r name; do
+    SHEET="$id"
+    used="$(graph GET "$(sheet_path)/usedRange(valuesOnly=true)?\$select=address,rowCount,columnCount")" || graph_fail "$used"
+    rows="$(printf '%s' "$used" | jq -cb --argjson rows "$rows" --arg name "$name" \
+      '$rows + [{name: $name, usedRange: (.address | split("!") | last), rowCount, columnCount}]')" \
+      || die "使用範囲を parse できない: $used"
+  done <<< "$list"
+  printf '%s' "$item" | jq -cb --arg ref "$REF" --argjson sheets "$rows" \
+    '{name, ref: $ref, webUrl, lastModifiedDateTime, sheets: $sheets}'
+}
+
+# formulas は values と違うときだけ返す。理由: 数式の無い範囲で同じ配列を 2 回返すと token が倍になる。
+cmd_get() {
+  local out path
+  if [[ -n "$ADDRESS" ]]; then
+    path="$(sheet_path)/range(address='$(uri_encode "$ADDRESS")')"
+  else
+    path="$(sheet_path)/usedRange(valuesOnly=true)"
+  fi
+  out="$(graph GET "$path?\$select=address,values,formulas")" || graph_fail "$out"
+  printf '%s' "$out" | jq -cb 'if .formulas == .values then {address, values} else {address, values, formulas} end'
+}
+
+cmd_set() {
+  local request address body out
+  local set_error="set を送れない。values は JSON の矩形の 2 次元配列にする。address は単一セルか、values と行列数が合う A1:B2 形式にする"
+  request="$(set_request "$ADDRESS" "$1")" || die "$set_error"
+  [[ -n "$request" ]] || die "$set_error"
+  address="$(printf '%s' "$request" | jq -rb '.address')"
+  body="$(printf '%s' "$request" | jq -cb '.body')"
+  out="$(graph PATCH "$(sheet_path)/range(address='$(uri_encode "$address")')" "$body")" || graph_fail "$out"
+  printf '%s' "$out" | jq -cb '{address, rowCount, columnCount}'
+}
+
+main() {
+  if [[ $# -lt 1 || "$1" == "-h" || "$1" == "--help" || "$1" == "help" ]]; then
+    usage
+    return 0
+  fi
+
+  local cmd="$1"
+  shift
+
+  # init_auth は入力処理より先に呼ぶ。理由: 未ログインのまま stdin 待ちや JSON エラーにならず、ログイン手順を先に返す。
+  case "$cmd" in
+    login)
+      [[ $# -eq 0 ]] || { usage >&2; return 1; }
+      load_config
+      cmd_login
+      ;;
+    meta)
+      [[ $# -eq 1 ]] || { usage >&2; return 1; }
+      load_config
+      init_auth
+      resolve_ref "$1"
+      cmd_meta
+      ;;
+    get)
+      [[ $# -eq 2 ]] || { usage >&2; return 1; }
+      split_range "$2"
+      load_config
+      init_auth
+      resolve_ref "$1"
+      cmd_get
+      ;;
+    set)
+      [[ $# -eq 2 || $# -eq 3 ]] || { usage >&2; return 1; }
+      split_range "$2"
+      [[ -n "$ADDRESS" ]] || die "set の range は address まで指定する。例: '${SHEET}!A1'"
+      load_config
+      init_auth
+      local values
+      values="$(json_input $(( $# + 0 )) "${3:-}")" || exit 1
+      resolve_ref "$1"
+      cmd_set "$values"
+      ;;
+    api)
+      [[ $# -eq 2 || $# -eq 3 ]] || { usage >&2; return 1; }
+      load_config
+      init_auth
+      local method api_path="${2#/}" body="" out
+      method="$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+      # GET は body なし。引数 3 つで渡すか、stdin にあれば JSON として送る。
+      if (( $# == 3 )); then
+        body="$(json_input $# "$3" | jq -cb . 2>/dev/null)" || die "body が JSON ではない"
+        [[ -n "$body" ]] || die "body が JSON ではない"
+      elif [[ ! -t 0 ]]; then
+        local raw
+        raw="$(cat)"
+        if [[ -n "${raw//[[:space:]]/}" ]]; then
+          body="$(printf '%s' "$raw" | jq -cb . 2>/dev/null)" || die "body が JSON ではない"
+          [[ -n "$body" ]] || die "body が JSON ではない"
+        fi
+      fi
+      out="$(graph "$method" "$api_path" "$body")" || graph_fail "$out"
+      printf '%s\n' "$out"
+      ;;
+    *)
+      usage >&2
+      return 1
+      ;;
+  esac
+}
+
+main "$@"
