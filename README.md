@@ -8,18 +8,19 @@ macOS と Windows (git bash) の両方で使う。
 | skill | 内容 | 依存 |
 |---|---|---|
 | `chrome-connect` | chrome-devtools CLI をユーザの Chrome 本体へ接続する | Chrome 144 以上, `mise` または `chrome-devtools` CLI |
+| `gsheet` | Google Sheets のセルを読み書きする | `curl`, `jq`, Google Cloud の OAuth クライアント |
 | `m365xl` | SharePoint / OneDrive 上の Excel をセル範囲だけ読み書きする | `curl`, `jq`, Entra のアプリ登録 |
 | `show-me` | 図や擬似コードで今の話題を視覚化する | なし |
 | `why-me` | 変更案を価値・必要性・実装の順に問い詰める | なし |
 
 ## Getting Started
 
-前提: git。Windows は git bash で流す。
+前提: git、mise 経由の `jq`。Windows は git bash で流す。
 
 ```sh
 git clone https://github.com/yano3nora/skills.git ~/git/yano3nora/skills
 cd ~/git/yano3nora/skills
-./install.sh            # 全部入れる。./install.sh show-me のように絞れる
+./install.sh            # 全部入れる。./install.sh gsheet のように絞れる
 ```
 
 `install.sh` がやること:
@@ -34,6 +35,7 @@ cd ~/git/yano3nora/skills
 
 - `m365xl`: Entra のアプリ登録、設定ファイル、ログインが要る。手順は [README.md](skills/m365xl/README.md)
 - `chrome-connect`: Chrome 側で remote debugging を ON にする。手順は Agent が [SKILL.md](skills/chrome-connect/SKILL.md) の「前提」に沿って案内する
+- `gsheet`: OAuth クライアントの作成、設定ファイル、ログインが要る。手順は [README.md](skills/gsheet/README.md)
 
 ## Update
 
