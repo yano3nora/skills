@@ -8,6 +8,7 @@ macOS と Windows (git bash) の両方で使う。
 | skill | 内容 | 依存 |
 |---|---|---|
 | `chrome-connect` | chrome-devtools CLI をユーザの Chrome 本体へ接続する | Chrome 144 以上, `mise` または `chrome-devtools` CLI |
+| `cmd-me` | ユーザーにコマンドを 1 手順ずつ渡し、結果を確かめて進める | macOS は `pbcopy`、Windows は `clip` |
 | `gsheet` | Google Sheets のセルを読み書きする | `curl`, `jq`, Google Cloud の OAuth クライアント |
 | `m365xl` | SharePoint / OneDrive 上の Excel をセル範囲だけ読み書きする | `curl`, `jq`, Entra のアプリ登録 |
 | `show-me` | 図や擬似コードで今の話題を視覚化する | なし |
