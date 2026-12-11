@@ -35,6 +35,7 @@ gsheet set    <url|id> 'Sheet1!B5' '[["Completed"]]'
 gsheet set    <url|id> 'Sheet1!A2' @values.json
 gsheet append <url|id> 'Sheet1!A:C' '[["a","b","c"]]'
 gsheet api    POST spreadsheets/<id>:batchUpdate @requests.json
+gsheet export <url|id> ./book.xlsx           # spreadsheet を xlsx で保存
 ```
 
 ## 手順
@@ -63,6 +64,8 @@ gsheet api    POST spreadsheets/<id>:batchUpdate @requests.json
 - 消すときは `""` を送る。`null` は既存値を保持する
 - range を単一セルで渡すと、そこを左上として values の形に書く。`A1` に `[["a","b"]]` を送ると B1 も更新される
 - 行や列の削除、書式の変更、sheet の追加と削除は、`api` で batchUpdate を呼ぶ
+- xlsx を入力にするツールへ渡すときは、`export` でファイルに落とす。成功すると、保存先の path だけを出す
+    - 既にあるファイルは上書きする。失敗したときは、保存先を変えない
 - Windows の Codex は PowerShell で `gsheet.cmd` を呼ぶ
     - JSON はファイルに UTF-8 で書き、`'@<file>'` で渡す。理由: 引数の JSON は PowerShell → cmd → bash で引用符が壊れる。先頭の `@` は PowerShell の splatting なので引用符で囲む
     - `<sheet>` は URL ではなく ID を渡す。引数に `&` を入れない。理由: cmd が `&` をコマンド区切りと解釈する

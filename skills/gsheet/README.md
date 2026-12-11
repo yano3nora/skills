@@ -78,6 +78,7 @@ gsheet get    <url|id> 'Sheet1!A1:C10'       # 値を取得
 gsheet set    <url|id> 'Sheet1!B5' '[["Completed"]]'
 gsheet set    <url|id> 'Sheet1!A2' @values.json
 gsheet append <url|id> 'Sheet1!A:C' '[["a","b","c"]]'
+gsheet export <url|id> ./book.xlsx           # spreadsheet を xlsx で保存
 ```
 
 - 触れるのは、ログインした本人が編集できる spreadsheet だけ。共有の追加設定は要らない
