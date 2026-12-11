@@ -25,6 +25,9 @@
 - **Secrets**: 企業名・製品名・機密情報などがあった場合、コード上に残らないように汎用・一般名称に差し替えること。
 - **Commit**: `git commit` は基本的には人間判断で行うため、指示されたとき以外はコミットせず人間に判断を委ねること。
 - **Push / Publish**: `npm publish` や main への push など、外部へ公開・配布する操作は Agent が実行しない。人間が判断して実行する。PR を作るための branch の push と PR 作成は、指示されたら行ってよい。
+- **Workflow**: 実装作業は `kickoff` skill で始め、`wrapup` skill で終える。作業中に見つけた別件は `issueit` skill で issue にする。画面での確認と記録は `qa-report` skill で行う。
+    - 設計の判断が無い小さい変更は、issue を省いてよい。`wrapup` は省かない。
+    - skill が無い環境では、https://github.com/yano3nora/skills の `install.sh` で入れる。
 - **Testing**: 作業の完了を報告する前に、次の 3 段を実行する。実行しなかった段は、理由を付けて未検証と報告する。
     - 静的解析: TODO: lint、型検査、format のコマンド
     - ビルドと単体テスト: TODO: コマンド。不具合の修正では、修正前に失敗するテストを足す
