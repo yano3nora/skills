@@ -47,6 +47,11 @@ git diff HEAD
 
 実装の後に、Codex へレビューを頼む。小さい変更で issue を省いた場合は、省いてよい。
 
+`codex` コマンドが無い環境では、いま使っている Agent の標準のモデルにレビューさせる。
+例: Claude Code なら、Opus の subagent に頼む。
+渡す内容と、させないことは、下の Codex への頼み方と同じにする。
+報告には、どのモデルがレビューしたかを書く。
+
 ```sh
 codex exec -s read-only --json -o <出力ファイル> "<プロンプト>"
 ```
