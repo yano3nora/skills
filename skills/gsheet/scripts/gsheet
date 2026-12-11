@@ -9,6 +9,8 @@ set -euo pipefail
 # bash 3.2 で書く。理由: macOS の /bin/bash と Windows の git bash の両方で動かす。
 
 readonly API_BASE="https://sheets.googleapis.com/v4"
+# xlsx の書き出しは Sheets API に無いので、ブラウザと同じ書き出し URL を使う。
+readonly EXPORT_BASE="https://docs.google.com/spreadsheets/d"
 readonly AUTH_URL="https://accounts.google.com/o/oauth2/v2/auth"
 readonly TOKEN_URL="https://oauth2.googleapis.com/token"
 readonly SCOPE="https://www.googleapis.com/auth/spreadsheets"
@@ -28,6 +30,7 @@ Usage:
   gsheet set    <sheet> <range> [values]         range を上書き (USER_ENTERED)
   gsheet append <sheet> <range> [values]         末尾に行を追加 (USER_ENTERED)
   gsheet api    <METHOD> <path> [body]           生 API。path は v4/ 以下 (例: spreadsheets/<id>:batchUpdate)
+  gsheet export <sheet> <file>                   spreadsheet を xlsx で <file> に保存
 
   <sheet>   spreadsheet の URL か ID
   <range>   'Sheet1!A1:C10' 形式。sheet 名は日本語でもよい
@@ -42,6 +45,7 @@ Example:
   gsheet set <id> 'Sheet1!A2' @values.json
   gsheet append <id> 'Sheet1!A:C' '[["a","b","c"]]'
   gsheet api POST spreadsheets/<id>:batchUpdate @requests.json
+  gsheet export <id> ./book.xlsx
 USAGE
 }
 
@@ -304,6 +308,29 @@ call() {
   printf '\n'
 }
 
+# export_xlsx <id> <file>
+# 一時ファイルに落としてから mv する。理由: 失敗したとき、壊れたファイルを <file> に残さない。
+# 一時ファイルは <file> と同じ directory に作る。理由: mv を同じ filesystem の中で済ませる。
+# 先頭の zip の署名を確かめる。理由: 認可が足りないと、200 でログイン画面の HTML が返ることがある。
+# --location を付ける。理由: 書き出し URL は、ファイルの実体へ redirect する。
+# curl は、別 host への redirect に Authorization header を送らない。
+# --proto-redir で redirect 先を https に限る。理由: 古い curl は、同じ host の http へ token を送る。
+export_xlsx() {
+  local id="$1" out="$2" dir tmp
+  [[ ! -d "$out" ]] || die "保存先が directory になっている: ${out}"
+  dir="$(dirname -- "$out")"
+  [[ -d "$dir" && -w "$dir" ]] || die "保存先の directory に書けない: ${dir}"
+  tmp="$(mktemp "$dir/.gsheet-export.XXXXXX")" || die "一時ファイルを作れない: ${dir}"
+  TMP_FILES+=("$tmp")
+  curl -q -sS --fail --location --proto-redir =https --connect-timeout 10 --max-time 60 \
+    -K "$AUTH_CONFIG" -o "$tmp" "$EXPORT_BASE/$id/export?format=xlsx" < /dev/null \
+    || die "xlsx を取得できない。ユーザ本人がその spreadsheet を開けるかを確かめる"
+  [[ "$(head -c 4 "$tmp" | od -An -tx1 | tr -d ' \n')" == 504b0304 ]] \
+    || die "応答が xlsx ではない。ユーザ本人がその spreadsheet を開けるかを確かめる"
+  mv -- "$tmp" "$out" || die "保存できない: ${out}"
+  printf '%s\n' "$out"
+}
+
 main() {
   if [[ $# -lt 1 || "$1" == "-h" || "$1" == "--help" || "$1" == "help" ]]; then
     usage
@@ -376,6 +403,14 @@ main() {
         fi
       fi
       call "$method" "$api_path" "$body"
+      ;;
+    export)
+      [[ $# -eq 2 ]] || { usage >&2; return 1; }
+      load_config
+      init_auth
+      local id
+      id="$(sheet_id "$1")"
+      export_xlsx "$id" "$2"
       ;;
     *)
       usage >&2
