@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>確認記録 #PR (YYYY-MM-DD)</title>
+<style>
+  @page { size: A4; margin: 14mm 12mm; }
+  body { font-family: "Hiragino Sans", "Noto Sans JP", sans-serif; font-size: 10pt; line-height: 1.6; color: #222; }
+  h1 { font-size: 16pt; border-bottom: 2px solid #333; padding-bottom: 4px; }
+  h2 { font-size: 13pt; margin-top: 20px; border-left: 5px solid #a33; padding-left: 8px; }
+  table { border-collapse: collapse; width: 100%; margin: 6px 0 10px; }
+  th, td { border: 1px solid #999; padding: 3px 6px; vertical-align: top; }
+  th { background: #eee; }
+  td.ok { color: #186a2a; font-weight: bold; text-align: center; }
+  td.ng { color: #b3261e; font-weight: bold; text-align: center; }
+  .meta td:first-child { width: 22%; background: #f6f6f6; }
+  .page-break { break-before: page; }
+  .figs { display: flex; flex-wrap: wrap; gap: 8px; }
+  figure { margin: 0 0 10px; break-inside: avoid; }
+  figure img { width: 100%; border: 1px solid #bbb; }
+  /* PC の図は全幅。スマホの図は 1 行に 4 枚。理由: 縦長の図を 3 枚にすると、1 ページに 1 行しか入らない */
+  figure.pc { width: 100%; }
+  figure.sp { width: calc((100% - 24px) / 4); }
+  figure.half { width: 70%; }
+  figcaption { font-size: 8.5pt; color: #444; margin-top: 2px; }
+</style>
+</head>
+<body>
+
+<h1>確認記録 #PR</h1>
+
+<table class="meta">
+  <tr><td>確認日</td><td>YYYY-MM-DD</td></tr>
+  <tr><td>環境</td><td>本番 / stg / local と URL</td></tr>
+  <tr><td>版</td><td>デプロイの revision、イメージタグ、commit</td></tr>
+  <tr><td>対象 PR</td><td>#PR タイトル</td></tr>
+  <tr><td>結果</td><td>確認した N 項目のうち、OK は N 件。残りは N 件。</td></tr>
+  <tr><td>切り戻し先</td><td>切り戻し先の版。無ければ行を消す</td></tr>
+</table>
+
+<h2>テストデータ</h2>
+<p>書き込んだ範囲を 1 文で書く。例: すべてイベント 17 の中で作った。</p>
+<ul>
+  <li>作ったデータと、作り方</li>
+  <li>消したデータと、その理由</li>
+</ul>
+
+<h2>#PR タイトル</h2>
+<table>
+  <tr><th>#</th><th>項目</th><th>結果</th><th>図</th></tr>
+  <tr><td>1</td><td>項目</td><td class="ok">OK</td><td>PR-01</td></tr>
+</table>
+
+<h2>残りと注意</h2>
+<p>実機が要る項目など、この確認で閉じていない項目を書く。</p>
+<ul>
+  <li>項目</li>
+</ul>
+
+<h2 class="page-break">図: #PR</h2>
+<div class="figs">
+  <figure class="pc"><img src="PR-01-slug.png"><figcaption>PR-01 何が写っていて、何が確かめられるかを 1 文で書く。</figcaption></figure>
+  <figure class="sp"><img src="PR-02-slug.png"><figcaption>PR-02 スマホ幅の図の説明。</figcaption></figure>
+</div>
+
+</body>
+</html>

@@ -10,9 +10,14 @@ macOS と Windows (git bash) の両方で使う。
 | `chrome-connect` | chrome-devtools CLI をユーザの Chrome 本体へ接続する | Chrome 144 以上, `mise` または `chrome-devtools` CLI |
 | `cmd-me` | ユーザーにコマンドを 1 手順ずつ渡し、結果を確かめて進める | macOS は `pbcopy`、Windows は `clip` |
 | `gsheet` | Google Sheets のセルを読み書きする | `curl`, `jq`, Google Cloud の OAuth クライアント |
+| `harness-on` | repo の文書の置き場所を、AGENTS.md・SPEC.md・issue・PR にそろえる | `gh` |
+| `issueit` | 作業中に見つけた別件を issue にして、元の作業へ戻る | `gh` |
+| `kickoff` | 目標と検証ラインを決め、設計の合意を得て issue を作る | `gh` |
 | `m365xl` | SharePoint / OneDrive 上の Excel をセル範囲だけ読み書きする | `curl`, `jq`, Entra のアプリ登録 |
+| `qa-report` | 画面で動かして確かめ、スクショ付きの報告を PR のコメントか PDF にする | `gh`, Chrome, `pdftoppm`, `chrome-connect` |
 | `show-me` | 図や擬似コードで今の話題を視覚化する | なし |
 | `why-me` | 変更案を価値・必要性・実装の順に問い詰める | なし |
+| `wrapup` | 検証し、決まった形で報告し、PR を作る | `gh`, `codex` |
 
 ## Getting Started
 
