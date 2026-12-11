@@ -9,8 +9,8 @@ repo を次の状態にする。
 
 | 置く物 | 置き場所 |
 |---|---|
-| 作業の進め方 | root の `AGENTS.md`。`CLAUDE.md` は `@AGENTS.md` の 1 行だけにする |
-| コードから読めない用語、モデル、不変条件 | root の `SPEC.md` |
+| 技術的なアーキテクチャと、作業の進め方 | root の `AGENTS.md`。`CLAUDE.md` は `@AGENTS.md` の 1 行だけにする |
+| アプリケーションのドメイン。業務やゲームのルール、用語、状態、画面 | root の `SPEC.md` |
 | 計画と設計の決定 | GitHub issue。決定を含む issue には `ADR` label |
 | 作業の結果と、リリース後に閉じる項目 | PR 本文 |
 | issue と PR の形式 | `.github/ISSUE_TEMPLATE/` と `.github/pull_request_template.md` |
@@ -62,7 +62,7 @@ gh label list --search ADR
 
 ## 3. 適用する
 
-branch を切り、次の順で進める。理由: issue の番号が決まらないと、`SPEC.md` から link できない。
+branch を切り、次の順で進める。理由: issue の番号が決まらないと、文書から link できない。
 
 1. `ADR` label が無ければ作る。
 2. ADR の文書を、1 件ずつ issue にする。
@@ -76,8 +76,10 @@ branch を切り、次の順で進める。理由: issue の番号が決まら�
 4. ユーザーが選んだ BACKLOG の項目を issue にする。
 5. `SPEC.md` を作る。
     - 無ければ `templates/SPEC.md` を写す。あれば、既存の内容を残し、足りない節だけを足す。
-    - `AGENTS.md` の用語の節と、`SPEC-*` の文書から、コードから読めない内容だけを移す。
-    - 有効な決定を、手順 2 の issue への link で並べる。
+    - `SPEC-*` などの仕様の文書から、ドメインの内容を移す。実装の案と懸念は移さず、要るものだけ issue にする。
+    - 枠組みやテンプレートが持つ汎用のモデルと、技術的な規則は `AGENTS.md` に残す。
+    - ドメインの内容がまだ無い repo では、雛形のまま置く。
+    - 決定への link は並べない。決定は `ADR` label で検索する。
 6. `AGENTS.md` を直す。
     - 無ければ `templates/AGENTS.md` を写し、TODO を repo の内容で埋める。
     - あれば、Testing と Documentation の節に雛形の内容を取り込む。repo 固有の規則は残す。ほかの節は変えない。
