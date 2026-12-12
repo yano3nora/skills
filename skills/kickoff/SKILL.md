@@ -105,5 +105,5 @@ gh issue list --label ADR --state all --search "<キーワード>"
 - branch を切る。名前は repo の流儀に合わせる。
 - 作業が進んだら、issue の Todo にチェックを付ける。
 - 設計が変わったら、コードより先に issue の Design を直す。変えた理由も書く。
-- 作業の途中で別の問題を見つけたら、`issueit` で issue にして本流へ戻る。
+- 作業の途中で別の問題を見つけたら、`issue-it` で issue にして本流へ戻る。
 - 作業が終わったら `wrapup` に進む。

@@ -11,7 +11,7 @@ macOS と Windows (git bash) の両方で使う。
 | `cmd-me` | ユーザーにコマンドを 1 手順ずつ渡し、結果を確かめて進める | macOS は `pbcopy`、Windows は `clip` |
 | `gsheet` | Google Sheets のセルを読み書きする | `curl`, `jq`, Google Cloud の OAuth クライアント |
 | `harness-on` | repo の文書の置き場所を、AGENTS.md・SPEC.md・issue・PR にそろえる | `gh` |
-| `issueit` | 作業中に見つけた別件を issue にして、元の作業へ戻る | `gh` |
+| `issue-it` | 作業中に見つけた別件を issue にして、元の作業へ戻る | `gh` |
 | `kickoff` | 目標と検証ラインを決め、設計の合意を得て issue を作る | `gh` |
 | `m365xl` | SharePoint / OneDrive 上の Excel をセル範囲だけ読み書きする | `curl`, `jq`, Entra のアプリ登録 |
 | `qa-report` | 画面で動かして確かめ、スクショ付きの報告を PR のコメントか PDF にする | `gh`, Chrome, `pdftoppm`, `chrome-connect` |
