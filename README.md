@@ -29,8 +29,13 @@ cd ~/git/yano3nora/skills
 ./install.sh            # 全部入れる。./install.sh gsheet のように絞れる
 ```
 
+`install.sh` は配布用の経路で、コピーで入れる。
+clone を直したらすぐ反映したい人は、clone から symlink を張る。
+作者は個人の dotfiles でこの構成を使っている。
+
 `install.sh` がやること:
 
+- 置き先がこの clone を指す symlink なら、skip して警告する。理由: symlink の構成をコピーで上書きしない
 - `skills/<name>/` を `~/.claude/skills/<name>` と `~/.codex/skills/<name>` へコピーする
 - `skills/<name>/scripts/*` を `~/.local/bin/` へコピーする
 - 既存の skill は削除して置き換える。理由: `.bak` を残すと Agent の skill 一覧に乗る

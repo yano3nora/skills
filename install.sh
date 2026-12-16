@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # install.sh - skills/* を Claude Code と Codex の skills ディレクトリへコピーする。
 # skills/*/scripts/ 配下のコマンドは ~/.local/bin へコピーする。
-# symlink は使わない。理由: Windows の symlink は開発者モードか管理者権限が要る。
+# これは配布用の経路。symlink は使わない。理由: Windows の symlink は開発者モードか管理者権限が要る。
+# 置き先がこの clone を指す symlink なら、skip して警告する。
+# 理由: 個人の dotfiles などで clone から symlink を張る構成を、コピーで上書きしない。
 # skill は既存を削除して置き換える。scripts の既存ファイルは .bak.YYYYMMDDHHMMSS に退避する。
 # どちらも中身が同じなら触らない。
 # bash 3.2 で書く。理由: macOS の /bin/bash と Windows の git bash の両方で動かす。
@@ -12,11 +14,31 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# symlink の先と比べるので、物理パスにする。
+SKILLS_ROOT="$(cd "$ROOT/skills" && pwd -P)"
 BIN_DIR="$HOME/.local/bin"
 SKILL_DIRS=("$HOME/.claude/skills" "$HOME/.codex/skills")
 
 info() { printf '[install] %s\n' "$*"; }
+warn() { printf '[install] WARN: %s\n' "$*" >&2; }
 die() { printf '[install] ERROR: %s\n' "$*" >&2; exit 1; }
+
+# $1 が、この clone の skills/ の中を指す symlink なら真。
+links_to_clone() {
+  local dest="$1"
+  local target dir
+
+  [[ -L "$dest" ]] || return 1
+  target="$(readlink "$dest")"
+  case "$target" in /*) ;; *) target="$(dirname "$dest")/$target" ;; esac
+  dir="$(cd "$(dirname "$target")" 2>/dev/null && pwd -P)" || return 1
+  case "$dir/$(basename "$target")" in "$SKILLS_ROOT"/*) return 0 ;; esac
+  return 1
+}
+
+skip_clone_link() {
+  warn "skip: $1 is a symlink to this clone. To install a copy, remove the link first."
+}
 
 place_path() {
   local src="$1"
@@ -82,12 +104,20 @@ install_skill() {
   [[ -f "$src/SKILL.md" ]] || die "skill not found: $name"
 
   for dir in "${SKILL_DIRS[@]}"; do
+    if links_to_clone "$dir/$name"; then
+      skip_clone_link "$dir/$name"
+      continue
+    fi
     replace_skill "$src" "$dir/$name"
   done
 
   # scripts/ は skill 本体にも残す。理由: SKILL.md から相対で読めるようにしておく。
   for script in "$src"/scripts/*; do
     [[ -f "$script" ]] || continue
+    if links_to_clone "$BIN_DIR/$(basename "$script")"; then
+      skip_clone_link "$BIN_DIR/$(basename "$script")"
+      continue
+    fi
     place_path "$script" "$BIN_DIR/$(basename "$script")"
     # .cmd は PowerShell 用の入口なので実行ビットは要らない。
     case "$script" in *.cmd) ;; *) chmod +x "$BIN_DIR/$(basename "$script")" ;; esac
