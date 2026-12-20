@@ -68,7 +68,7 @@ uri_encode() {
 # ${CONFIG_FILE} と書く。理由: bash 3.2 は直後の全角文字を変数名の一部と読む。
 load_config() {
   [[ -r "$CONFIG_FILE" ]] \
-    || die "設定が無い: ${CONFIG_FILE}。tenant_id と client_id を書いた JSON をそこに置く。手順: m365xl skill の README.md"
+    || die "設定が無い: ${CONFIG_FILE}。tenant_id と client_id を書いた JSON をそこに置く。手順: https://github.com/yano3nora/skills/blob/main/INSTALL.md"
   TENANT_ID="$(jq -rb '.tenant_id // empty' "$CONFIG_FILE" 2>/dev/null)" || die "設定を parse できない: ${CONFIG_FILE}"
   CLIENT_ID="$(jq -rb '.client_id // empty' "$CONFIG_FILE" 2>/dev/null)" || die "設定を parse できない: ${CONFIG_FILE}"
   local id_re='^[A-Za-z0-9.-]+$'

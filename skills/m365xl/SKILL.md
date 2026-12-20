@@ -19,7 +19,9 @@ description: SharePoint / OneDrive 上の Excel (.xlsx) を、ファイル全体
 ## 認証
 
 - 「設定が無い」と出たら作業を止める。ユーザに `~/.config/m365xl/config.json` を置いてもらう
-    - 設定の作り方は、この skill と同じ場所にある `README.md`。ユーザに案内する
+    - 進め方は、次の文書の段 3 に従う
+        - https://github.com/yano3nora/skills/blob/main/INSTALL.md
+    - 値を作る側の手順は、この skill と同じ場所にある `README.md` の「管理者向け」にある
     - tenant ID や client ID を探し回らない、作らない、書かない
 - 「ログインしていない」「token の更新に失敗した」と出たら作業を止め、次の順でログインする
     1. `m365xl login` を実行する。すぐ終わる。出力の URL とコードを、そのままユーザに示す

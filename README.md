@@ -3,6 +3,8 @@
 Claude Code と Codex で共用する [Agent Skills](https://agentskills.io) 置き場。
 macOS と Windows (git bash) の両方で使う。
 
+Agent は、導入を頼まれたら [INSTALL.md](INSTALL.md) を読む。`install.sh` だけを流して終わらない。
+
 ## Skills
 
 | skill | 内容 | 依存 |
@@ -64,6 +66,7 @@ git pull
 
 ```
 .
+├── AGENTS.md            # Agent が、この repo で作業するときに読む
 ├── INSTALL.md           # Agent が読む導入手順
 ├── install.sh
 └── skills/
