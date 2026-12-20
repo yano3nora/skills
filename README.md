@@ -3,6 +3,8 @@
 Claude Code と Codex で共用する [Agent Skills](https://agentskills.io) 置き場。
 macOS と Windows (git bash) の両方で使う。
 
+Agent は、導入を頼まれたら [INSTALL.md](INSTALL.md) を読む。`install.sh` だけを流して終わらない。
+
 ## Skills
 
 | skill | 内容 | 依存 |
@@ -28,6 +30,10 @@ git clone https://github.com/yano3nora/skills.git ~/git/yano3nora/skills
 cd ~/git/yano3nora/skills
 ./install.sh            # 全部入れる。./install.sh gsheet のように絞れる
 ```
+
+Agent に入れさせるときは、次のように頼む。Agent は [INSTALL.md](INSTALL.md) の手順で、依存の確認からログインまでを進める。
+
+> https://github.com/yano3nora/skills の INSTALL.md を読んで、gsheet を入れて
 
 `install.sh` は配布用の経路で、コピーで入れる。
 clone を直したらすぐ反映したい人は、clone から symlink を張る。
@@ -60,6 +66,8 @@ git pull
 
 ```
 .
+├── AGENTS.md            # Agent が、この repo で作業するときに読む
+├── INSTALL.md           # Agent が読む導入手順
 ├── install.sh
 └── skills/
     └── <name>/

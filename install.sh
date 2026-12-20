@@ -136,3 +136,5 @@ for name in "${names[@]}"; do
   install_skill "$name"
 done
 info "done. restart Claude Code / Codex to pick up new skills."
+# Agent は習慣でこの script だけを流す。設定とログインが残ることを、ここで伝える。
+info "next: config and login. Agents follow INSTALL.md from step 3: https://github.com/yano3nora/skills/blob/main/INSTALL.md"
