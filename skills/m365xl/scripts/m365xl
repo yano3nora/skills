@@ -15,11 +15,15 @@ readonly SCOPE="https://graph.microsoft.com/Files.ReadWrite.All offline_access"
 readonly CONFIG_DIR="$HOME/.config/m365xl"
 readonly CONFIG_FILE="$CONFIG_DIR/config.json"
 readonly TOKEN_FILE="$CONFIG_DIR/token.json"
+# 進行中のログインの device code。login の 1 回目が書き、ログインが済むか失敗すると消す。
+readonly LOGIN_FILE="$CONFIG_DIR/login.json"
+# terminal ではない実行が、許可を待つ秒数。理由: Agent は、コマンドが終わるまで出力を読めない。
+readonly LOGIN_WAIT=60
 
 usage() {
   cat <<'USAGE'
 Usage:
-  m365xl login                               デバイスコードでログイン (人間が terminal で実行)
+  m365xl login                               デバイスコードでログイン。terminal の外では、許可の後にもう一度実行する
   m365xl meta <file>                         ファイルの ref と、sheet 名・使用範囲の一覧
   m365xl get  <file> <range>                 値と数式を取得
   m365xl set  <file> <range> [values]        range だけを上書き
@@ -127,21 +131,21 @@ token_error() {
 # access token は期限の 2 分前まで cache を使い、それ以降は refresh token で更新する。
 # 理由: 1 コマンドごとの token 往復を省く。refresh token は使うたびに新しい値へ置き換わる。
 access_token() {
-  [[ -r "$TOKEN_FILE" ]] || die "ログインしていない。ユーザが terminal で m365xl login を実行する"
+  [[ -r "$TOKEN_FILE" ]] || die "ログインしていない。m365xl login でログインする"
   local now token refresh response
   now="$(date +%s)"
   jq -eb --arg tenant "$TENANT_ID" --arg client "$CLIENT_ID" '.tenant_id == $tenant and .client_id == $client' "$TOKEN_FILE" > /dev/null 2>&1 \
-    || die "token が今の設定のものではない。ユーザが terminal で m365xl login を実行する"
+    || die "token が今の設定のものではない。m365xl login でログインする"
   token="$(jq -rb --argjson now "$now" 'select((.expires_at // 0) > $now + 120) | .access_token // empty' "$TOKEN_FILE" 2>/dev/null)" \
     || die "token を parse できない: ${TOKEN_FILE}。m365xl login をやり直す"
   if [[ -z "$token" ]]; then
     refresh="$(jq -rb '.refresh_token // empty' "$TOKEN_FILE")"
-    [[ -n "$refresh" ]] || die "refresh token が無い。ユーザが terminal で m365xl login を実行する"
+    [[ -n "$refresh" ]] || die "refresh token が無い。m365xl login でログインする"
     response="$(token_post refresh_token refresh_token "$refresh" "scope=$SCOPE")" \
       || die "token の更新で通信に失敗した"
     token="$(printf '%s' "$response" | jq -rb '.access_token // empty' 2>/dev/null)" || token=""
     [[ -n "$token" ]] \
-      || die "token の更新に失敗した。ユーザが terminal で m365xl login を実行する: $(token_error "$response")"
+      || die "token の更新に失敗した。m365xl login でログインする: $(token_error "$response")"
     save_token "$response" keep
   fi
   printf '%s' "$token"
@@ -292,26 +296,45 @@ set_request() {
       }' 2>/dev/null
 }
 
-cmd_login() {
-  local response device_code interval expires deadline error
+# 進行中のログインが、今の設定のもので、期限の前なら真。
+login_pending() {
+  [[ -r "$LOGIN_FILE" ]] || return 1
+  jq -eb --arg tenant "$TENANT_ID" --arg client "$CLIENT_ID" --argjson now "$(date +%s)" \
+    '.tenant_id == $tenant and .client_id == $client and (.expires_at // 0) > $now + 5 and (.device_code // "") != ""' \
+    "$LOGIN_FILE" > /dev/null 2>&1
+}
+
+# device code を取り、LOGIN_FILE に保存する。
+# 応答は stdin で jq に渡す。理由: jq の引数に device code を出さない。
+login_start() {
+  local response tmp
   response="$(curl -q -sS --connect-timeout 10 --max-time 60 -X POST \
     --data-urlencode "client_id=$CLIENT_ID" \
     --data-urlencode "scope=$SCOPE" \
     "$LOGIN_BASE/$TENANT_ID/oauth2/v2.0/devicecode" < /dev/null)" || die "device code の取得で通信に失敗した"
-  device_code="$(printf '%s' "$response" | jq -rb '.device_code // empty' 2>/dev/null)" || device_code=""
-  [[ -n "$device_code" ]] || die "device code の取得に失敗した: $(token_error "$response")"
-  printf '%s' "$response" \
-    | jq -rb '"ブラウザで \(.verification_uri) を開き、コード \(.user_code) を入力する。完了を待っている…"' >&2
-  interval="$(printf '%s' "$response" | jq -rb '.interval // 5')"
-  expires="$(printf '%s' "$response" | jq -rb '.expires_in // 900')"
-  deadline=$(( $(date +%s) + expires ))
+  [[ -n "$(printf '%s' "$response" | jq -rb '.device_code // empty' 2>/dev/null)" ]] \
+    || die "device code の取得に失敗した: $(token_error "$response")"
+  mkdir -p "$CONFIG_DIR"
+  tmp="$(umask 077 && mktemp "$CONFIG_DIR/login.XXXXXX")" || die "ログインの状態を保存できない: ${CONFIG_DIR}"
+  if ! printf '%s' "$response" | jq -cb --argjson now "$(date +%s)" --arg tenant "$TENANT_ID" --arg client "$CLIENT_ID" \
+    '{tenant_id: $tenant, client_id: $client, device_code, user_code, verification_uri, interval: (.interval // 5), expires_at: ($now + (.expires_in // 900))}' > "$tmp" \
+    || ! mv "$tmp" "$LOGIN_FILE"; then
+    rm -f "$tmp"
+    die "ログインの状態を保存できない: ${LOGIN_FILE}"
+  fi
+}
 
-  while (( $(date +%s) < deadline )); do
-    sleep "$interval"
+# login_poll <期限の時刻>: 許可を待つ。ログインできたら 0、期限まで許可が無ければ 1 を返す。
+login_poll() {
+  local deadline="$1" device_code interval response error
+  device_code="$(jq -rb '.device_code // empty' "$LOGIN_FILE")"
+  interval="$(jq -rb '.interval // 5' "$LOGIN_FILE")"
+  while :; do
     response="$(token_post 'urn:ietf:params:oauth:grant-type:device_code' device_code "$device_code")" \
       || die "token の取得で通信に失敗した"
     if [[ -n "$(printf '%s' "$response" | jq -rb '.access_token // empty' 2>/dev/null)" ]]; then
       save_token "$response"
+      rm -f "$LOGIN_FILE"
       printf 'ログインした。token: %s\n' "$TOKEN_FILE" >&2
       return 0
     fi
@@ -319,10 +342,46 @@ cmd_login() {
     case "$error" in
       authorization_pending) ;;
       slow_down) interval=$(( interval + 5 )) ;;
-      *) die "ログインに失敗した: $(token_error "$response")" ;;
+      *)
+        rm -f "$LOGIN_FILE"
+        die "ログインに失敗した: $(token_error "$response")"
+        ;;
     esac
+    (( $(date +%s) + interval < deadline )) || return 1
+    sleep "$interval"
   done
-  die "ログインが時間切れになった。m365xl login をやり直す"
+}
+
+# terminal では、許可が済むまで待つ。
+# terminal の外では、URL とコードを出してすぐ終わり、2 回目の実行で続きを待つ。
+# 理由: Agent は、コマンドが終わるまで出力を読めず、待っている間は URL とコードを人に示せない。
+# terminal かは stdin で見る。理由: Agent の Bash は stdin が常に非 tty である。
+cmd_login() {
+  local fresh="" expires limit
+  if ! login_pending; then
+    login_start
+    fresh=1
+  fi
+  jq -rb '"ブラウザで \(.verification_uri) を開き、コード \(.user_code) を入力する。"' "$LOGIN_FILE" >&2
+  expires="$(jq -rb '.expires_at' "$LOGIN_FILE")"
+
+  if [[ -t 0 ]]; then
+    printf '完了を待っている…\n' >&2
+    [[ -z "$fresh" ]] || sleep "$(jq -rb '.interval // 5' "$LOGIN_FILE")"
+    if ! login_poll "$expires"; then
+      rm -f "$LOGIN_FILE"
+      die "ログインが時間切れになった。m365xl login をやり直す"
+    fi
+    return 0
+  fi
+
+  if [[ -n "$fresh" ]]; then
+    printf '入力が済んだ後で、もう一度実行する: m365xl login\n' >&2
+    return 0
+  fi
+  limit=$(( $(date +%s) + LOGIN_WAIT ))
+  (( limit < expires )) || limit="$expires"
+  login_poll "$limit" || die "まだ許可されていない。入力が済んだ後で、もう一度 m365xl login を実行する"
 }
 
 # sheet ごとに使用範囲を 1 回ずつ取る。理由: 書き込み前に Agent がデータの位置を知る必要がある。
