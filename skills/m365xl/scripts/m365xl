@@ -372,6 +372,9 @@ cmd_login() {
   if ! login_pending; then
     login_start
     fresh=1
+  else
+    # 理由: 同じ URL とコードがもう一度出ると、読む人が新しいコードと取り違える。
+    printf '前回のコードの続きを待つ。新しいコードは出していない。\n' >&2
   fi
   jq -rb '"ブラウザで \(.verification_uri) を開き、コード \(.user_code) を入力する。"' "$LOGIN_FILE" >&2
   expires="$(jq -rb '.expires_at' "$LOGIN_FILE")"
