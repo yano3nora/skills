@@ -29,6 +29,10 @@ cd ~/git/yano3nora/skills
 ./install.sh            # 全部入れる。./install.sh gsheet のように絞れる
 ```
 
+Agent に入れさせるときは、次のように頼む。Agent は [INSTALL.md](INSTALL.md) の手順で、依存の確認からログインまでを進める。
+
+> https://github.com/yano3nora/skills の INSTALL.md を読んで、gsheet を入れて
+
 `install.sh` は配布用の経路で、コピーで入れる。
 clone を直したらすぐ反映したい人は、clone から symlink を張る。
 作者は個人の dotfiles でこの構成を使っている。
@@ -60,6 +64,7 @@ git pull
 
 ```
 .
+├── INSTALL.md           # Agent が読む導入手順
 ├── install.sh
 └── skills/
     └── <name>/
