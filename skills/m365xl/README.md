@@ -63,6 +63,7 @@ Agent 向けの使い方は `SKILL.md`。このファイルは人間向けのセ
     - token は `~/.config/m365xl/token.json` に保存される。このファイルは秘密。共有しない
     - 再ログインが要るのは、90 日使わなかったときと、管理者が失効させたとき
     - ログアウトは `token.json` を消す
+    - terminal を開けない環境では、Agent に「m365xl にログインして」と頼む。Agent が URL とコードを示すので、ブラウザで入力し、済んだと Agent に伝える
 
 4. macOS の Claude Code で sandbox を使っている場合だけ: `~/.claude/settings.json` に除外を足す。理由: sandbox は Microsoft への通信を拒否する
 

@@ -46,6 +46,7 @@ Agent 向けの使い方は `SKILL.md`。このファイルは人間向けのセ
     - 「Google はこのアプリを確認していません」と出たら、アプリ名を確かめてから「詳細」→「(アプリ名) に移動」で進む。審査に出していない本番のアプリで出る
     - token は `~/.config/gsheet/token.json` に保存される。このファイルは秘密。共有しない
     - ログアウトは `token.json` を消す
+    - terminal を開けない環境では、Agent に「gsheet にログインして」と頼む。Agent が URL を示すので、ブラウザで許可し、移った先の URL を Agent に渡す
 
 4. macOS の Claude Code で sandbox を使っている場合だけ: `~/.claude/settings.json` に除外を足す。理由: sandbox は `googleapis.com` への通信を拒否する
 

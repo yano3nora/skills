@@ -20,11 +20,14 @@ readonly REDIRECT_URI="http://127.0.0.1:8085"
 readonly CONFIG_DIR="$HOME/.config/gsheet"
 readonly CONFIG_FILE="$CONFIG_DIR/config.json"
 readonly TOKEN_FILE="$CONFIG_DIR/token.json"
+# 進行中のログインの verifier と state。login の 1 回目が書き、2 回目が読んで消す。
+readonly LOGIN_FILE="$CONFIG_DIR/login.json"
+readonly LOGIN_TTL=600
 
 usage() {
   cat <<'USAGE'
 Usage:
-  gsheet login                                   ブラウザで認可してログイン (人間が terminal で実行)
+  gsheet login [url]                             ブラウザで認可してログイン。url は許可した後の移動先の URL
   gsheet meta   <sheet>                          sheet 名と行列数の一覧
   gsheet get    <sheet> <range>                  値を取得
   gsheet set    <sheet> <range> [values]         range を上書き (USER_ENTERED)
@@ -39,6 +42,7 @@ Usage:
 
 Example:
   gsheet login
+  gsheet login 'http://127.0.0.1:8085/?state=...&code=...'
   gsheet meta https://docs.google.com/spreadsheets/d/<id>/edit
   gsheet get <id> 'Sheet1!A1:C10'
   gsheet set <id> 'Sheet1!B5' '[["Completed"]]'
@@ -166,21 +170,21 @@ save_token() {
 # access token は期限の 2 分前まで cache を使い、それ以降は refresh token で更新する。
 # 理由: 1 コマンドごとの token 往復を省く。
 access_token() {
-  [[ -r "$TOKEN_FILE" ]] || die "ログインしていない。ユーザが terminal で gsheet login を実行する"
+  [[ -r "$TOKEN_FILE" ]] || die "ログインしていない。gsheet login でログインする"
   local now token refresh response
   now="$(date +%s)"
   jq -eb --arg client "$CLIENT_ID" '.client_id == $client' "$TOKEN_FILE" > /dev/null 2>&1 \
-    || die "token が今の設定のものではない。ユーザが terminal で gsheet login を実行する"
+    || die "token が今の設定のものではない。gsheet login でログインする"
   token="$(jq -rb --argjson now "$now" 'select((.expires_at // 0) > $now + 120) | .access_token // empty' "$TOKEN_FILE" 2>/dev/null)" \
     || die "token を parse できない: ${TOKEN_FILE}。gsheet login をやり直す"
   if [[ -z "$token" ]]; then
     refresh="$(jq -rb '.refresh_token // empty' "$TOKEN_FILE")"
-    [[ -n "$refresh" ]] || die "refresh token が無い。ユーザが terminal で gsheet login を実行する"
+    [[ -n "$refresh" ]] || die "refresh token が無い。gsheet login でログインする"
     response="$(token_post grant_type=refresh_token "refresh_token=$refresh")" \
       || die "token の更新で通信に失敗した"
     token="$(printf '%s' "$response" | jq -rb '.access_token // empty' 2>/dev/null)" || token=""
     [[ -n "$token" ]] \
-      || die "token の更新に失敗した。ユーザが terminal で gsheet login を実行する: $(token_error "$response")"
+      || die "token の更新に失敗した。gsheet login でログインする: $(token_error "$response")"
     save_token "$response" keep
   fi
   printf '%s' "$token"
@@ -216,7 +220,7 @@ query_param() {
 # PKCE と state を付ける。理由: 認可コードの横取りと、別のログインのすり替えを防ぐ。
 # prompt=consent を付ける。理由: 2 回目以降のログインでも refresh token を返させる。
 cmd_login() {
-  local verifier challenge state url pasted code got_state response
+  local verifier challenge state url pasted pending
   verifier="$(openssl rand 48 | base64url)"
   challenge="$(printf '%s' "$verifier" | openssl dgst -sha256 -binary | base64url)"
   state="$(openssl rand -hex 16)"
@@ -224,12 +228,41 @@ cmd_login() {
   url+="&client_id=$(uri_encode "$CLIENT_ID")&redirect_uri=$(uri_encode "$REDIRECT_URI")&scope=$(uri_encode "$SCOPE")"
   url+="&code_challenge=$challenge&code_challenge_method=S256&state=$state"
 
+  # printf で書く。理由: jq の引数に verifier を出さない。値は base64url と hex なので、JSON の escape は要らない。
+  secret_file login
+  pending="$SECRET_FILE"
+  printf '{"verifier":"%s","state":"%s","created_at":%s}\n' "$verifier" "$state" "$(date +%s)" > "$pending" \
+    || die "一時ファイルに書けない: ${pending}"
+  mv "$pending" "$LOGIN_FILE" || die "ログインの状態を保存できない: ${LOGIN_FILE}"
+
   printf 'ブラウザで次の URL を開き、Google アカウントで許可する。\n%s\n\n' "$url" >&2
   if command -v open >/dev/null 2>&1; then
     open "$url" 2>/dev/null || true
   fi
   printf '許可すると、ブラウザは開けないページ (%s) に移る。そのアドレスバーの URL を貼って Enter:\n' "$REDIRECT_URI" >&2
-  IFS= read -r pasted || die "URL を読めない"
+  # 読めなくても失敗にしない。理由: Agent の Bash は stdin に入力できず、URL を引数で渡す 2 回目の実行で続ける。
+  if ! IFS= read -r pasted || [[ -z "$pasted" ]]; then
+    printf "入力を読めない。その URL を引数にして、%s 分以内にもう一度実行する: gsheet login '<URL>'\n" "$(( LOGIN_TTL / 60 ))" >&2
+    return 0
+  fi
+  cmd_login_finish "$pasted"
+}
+
+# cmd_login_finish <url>: 許可した後の移動先の URL から code を取り、token を得る。
+# LOGIN_FILE は値を読んだ直後に消す。理由: 成功でも失敗でも、verifier を残さない。
+# URL は引数で受ける。code はプロセス引数に見えるが、verifier が無いと使えず、1 回で失効する。
+cmd_login_finish() {
+  local pasted="$1" verifier state created now code got_state response
+  [[ -r "$LOGIN_FILE" ]] || die "進行中のログインが無い。gsheet login からやり直す"
+  verifier="$(jq -rb '.verifier // empty' "$LOGIN_FILE" 2>/dev/null)" || verifier=""
+  state="$(jq -rb '.state // empty' "$LOGIN_FILE" 2>/dev/null)" || state=""
+  created="$(jq -rb '.created_at // 0' "$LOGIN_FILE" 2>/dev/null)" || created=0
+  rm -f "$LOGIN_FILE"
+  local value_re='^[A-Za-z0-9_-]+$' time_re='^[0-9]+$'
+  [[ "$verifier" =~ $value_re && "$state" =~ $value_re && "$created" =~ $time_re ]] \
+    || die "ログインの状態を parse できない。gsheet login からやり直す"
+  now="$(date +%s)"
+  (( now >= created && now - created <= LOGIN_TTL )) || die "ログインが時間切れになった。gsheet login からやり直す"
 
   got_state="$(query_param "$pasted" state)"
   [[ "$got_state" == "$state" ]] || die "state が一致しない。今回のログインの URL ではない。gsheet login をやり直す"
@@ -343,9 +376,9 @@ main() {
   # init_auth は入力処理より先に呼ぶ。理由: 未ログインのまま stdin 待ちや JSON エラーにならず、ログイン手順を先に返す。
   case "$cmd" in
     login)
-      [[ $# -eq 0 ]] || { usage >&2; return 1; }
+      [[ $# -le 1 ]] || { usage >&2; return 1; }
       load_config
-      cmd_login
+      if [[ $# -eq 1 ]]; then cmd_login_finish "$1"; else cmd_login; fi
       ;;
     meta)
       [[ $# -eq 1 ]] || { usage >&2; return 1; }
