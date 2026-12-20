@@ -11,7 +11,7 @@ Agent は、導入を頼まれたら [INSTALL.md](INSTALL.md) を読む。`insta
 |---|---|---|
 | `chrome-connect` | chrome-devtools CLI をユーザの Chrome 本体へ接続する | Chrome 144 以上, `mise` または `chrome-devtools` CLI |
 | `cmd-me` | ユーザーにコマンドを 1 手順ずつ渡し、結果を確かめて進める | macOS は `pbcopy`、Windows は `clip` |
-| `gsheet` | Google Sheets のセルを読み書きする | `curl`, `jq`, Google Cloud の OAuth クライアント |
+| `gsheet` | Google Sheets のセルを読み書きする | `curl`, `jq`, `openssl`, Google Cloud の OAuth クライアント |
 | `harness-on` | repo の文書の置き場所を、AGENTS.md・SPEC.md・issue・PR にそろえる | `gh` |
 | `issue-it` | 作業中に見つけた別件を issue にして、元の作業へ戻る | `gh` |
 | `kickoff` | 目標と検証ラインを決め、設計の合意を得て issue を作る | `gh` |

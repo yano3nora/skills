@@ -29,6 +29,10 @@ for c in git curl; do command -v "$c" >/dev/null 2>&1 || echo "missing: $c"; don
 skill ごとの依存は、`README.md` の Skills の表にある。入れる skill の行を読み、無いものを確かめる。
 `gsheet` と `m365xl` は、`jq` も要る。`gsheet` は `openssl` も要る。版の条件は、各 skill の `README.md` にある。
 
+```sh
+for c in jq openssl; do command -v "$c" >/dev/null 2>&1 || echo "missing: $c"; done
+```
+
 - `jq` が無く、`mise` があれば、`mise use -g jq` で入れる。
 - それ以外の依存が無ければ、止まって、ユーザに伝える。
 
@@ -54,7 +58,10 @@ git clone https://github.com/yano3nora/skills.git ~/git/yano3nora/skills
 ```
 
 - 名前は、入れる skill に替える。名前を省くと、全部を入れる。
-- clone が既にあれば、clone の代わりに `git -C ~/git/yano3nora/skills pull --ff-only` を実行する。更新もこの形で行う。
+- clone が既にあれば、clone の代わりに `git -C ~/git/yano3nora/skills pull --ff-only` を実行する。
+- 更新を頼まれたら、「確かめる」が何も出さなくても、`pull` の後に `install.sh` をもう一度実行する。
+    - 理由: `install.sh` はコピーを置く。`pull` だけでは、置いたコピーが古いまま残る。
+    - 変わらないものは `unchanged`、clone への symlink は `skip` と出る。どちらも正常である。
 - `install.sh` は、skill を `~/.claude/skills` と `~/.codex/skills` に置き、コマンドを `~/.local/bin` に置く。
 - 入れた後も `command -v` が何も出さなければ、`~/.local/bin` が PATH に無い。
     - 直し方は、`skills/gsheet/README.md` の「利用者向け: セットアップ」の 2 にある。
