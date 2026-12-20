@@ -363,6 +363,10 @@ login_poll() {
   done
 }
 
+login_guide() {
+  jq -rb '"ブラウザで \(.verification_uri) を開き、コード \(.user_code) を入力する。"' "$LOGIN_FILE" >&2
+}
+
 # terminal では、許可が済むまで待つ。
 # terminal の外では、URL とコードを出してすぐ終わり、2 回目の実行で続きを待つ。
 # 理由: Agent は、コマンドが終わるまで出力を読めず、待っている間は URL とコードを人に示せない。
@@ -372,14 +376,11 @@ cmd_login() {
   if ! login_pending; then
     login_start
     fresh=1
-  else
-    # 理由: 同じ URL とコードがもう一度出ると、読む人が新しいコードと取り違える。
-    printf '前回のコードの続きを待つ。新しいコードは出していない。\n' >&2
   fi
-  jq -rb '"ブラウザで \(.verification_uri) を開き、コード \(.user_code) を入力する。"' "$LOGIN_FILE" >&2
   expires="$(jq -rb '.expires_at' "$LOGIN_FILE")"
 
   if [[ -t 0 ]]; then
+    login_guide
     printf '完了を待っている…\n' >&2
     [[ -z "$fresh" ]] || sleep "$(jq -rb '.interval' "$LOGIN_FILE")"
     if ! login_poll "$expires"; then
@@ -390,12 +391,18 @@ cmd_login() {
   fi
 
   if [[ -n "$fresh" ]]; then
+    login_guide
     printf '入力が済んだ後で、もう一度実行する: m365xl login\n' >&2
     return 0
   fi
+  # 2 回目は、URL とコードを先に出さない。理由: 許可が済んでいると、もう一度入力するように読める。
   limit=$(( $(date +%s) + LOGIN_WAIT ))
   (( limit < expires )) || limit="$expires"
-  login_poll "$limit" || die "まだ許可されていない。入力が済んだ後で、もう一度 m365xl login を実行する"
+  if ! login_poll "$limit"; then
+    printf 'まだ許可されていない。\n' >&2
+    login_guide
+    die "入力が済んだ後で、もう一度 m365xl login を実行する"
+  fi
 }
 
 # sheet ごとに使用範囲を 1 回ずつ取る。理由: 書き込み前に Agent がデータの位置を知る必要がある。
