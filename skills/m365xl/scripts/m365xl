@@ -80,6 +80,7 @@ load_config() {
 # 秘密の値は stdin で curl に渡す。理由: プロセス引数は他のプロセスから見える。
 # curl は常に -q を先頭に付ける。理由: 利用者の ~/.curlrc に trace があると、token がログに残る。
 # --fail は付けない。理由: 認可待ちは 400 で返り、body の error を読んで分岐する。
+TOKEN_MAX_TIME=60
 token_post() {
   local grant="$1" secret_field="$2" secret="$3"
   shift 3
@@ -88,7 +89,7 @@ token_post() {
   for field in "$@"; do
     extra_args+=(--data-urlencode "$field")
   done
-  printf '%s' "$secret" | curl -q -sS --connect-timeout 10 --max-time 60 -X POST \
+  printf '%s' "$secret" | curl -q -sS --connect-timeout 10 --max-time "$TOKEN_MAX_TIME" -X POST \
     --data-urlencode "client_id=$CLIENT_ID" \
     --data-urlencode "grant_type=$grant" \
     --data-urlencode "${secret_field}@-" \
@@ -297,10 +298,13 @@ set_request() {
 }
 
 # 進行中のログインが、今の設定のもので、期限の前なら真。
+# interval と expires_at は整数だけを通す。理由: bash の算術式は、変数の中身を式として評価する。
 login_pending() {
   [[ -r "$LOGIN_FILE" ]] || return 1
   jq -eb --arg tenant "$TENANT_ID" --arg client "$CLIENT_ID" --argjson now "$(date +%s)" \
-    '.tenant_id == $tenant and .client_id == $client and (.expires_at // 0) > $now + 5 and (.device_code // "") != ""' \
+    'def int: type == "number" and . == floor and . > 0;
+     .tenant_id == $tenant and .client_id == $client and (.device_code | type == "string" and . != "")
+     and (.interval | int) and (.expires_at | int) and .expires_at > $now + 5' \
     "$LOGIN_FILE" > /dev/null 2>&1
 }
 
@@ -326,12 +330,17 @@ login_start() {
 
 # login_poll <期限の時刻>: 許可を待つ。ログインできたら 0、期限まで許可が無ければ 1 を返す。
 login_poll() {
-  local deadline="$1" device_code interval response error
-  device_code="$(jq -rb '.device_code // empty' "$LOGIN_FILE")"
-  interval="$(jq -rb '.interval // 5' "$LOGIN_FILE")"
+  local deadline="$1" device_code interval response error left
+  device_code="$(jq -rb '.device_code' "$LOGIN_FILE")"
+  interval="$(jq -rb '.interval' "$LOGIN_FILE")"
   while :; do
+    # 通信の時間制限を、期限までの残りに合わせる。理由: 期限の直前に始めた通信で、待ち時間が延びる。
+    left=$(( deadline - $(date +%s) ))
+    (( left > 0 )) || return 1
+    TOKEN_MAX_TIME=$(( left < 60 ? left : 60 ))
     response="$(token_post 'urn:ietf:params:oauth:grant-type:device_code' device_code "$device_code")" \
-      || die "token の取得で通信に失敗した"
+      || die "token の取得で通信に失敗した。もう一度 m365xl login を実行する"
+    TOKEN_MAX_TIME=60
     if [[ -n "$(printf '%s' "$response" | jq -rb '.access_token // empty' 2>/dev/null)" ]]; then
       save_token "$response"
       rm -f "$LOGIN_FILE"
@@ -342,10 +351,12 @@ login_poll() {
     case "$error" in
       authorization_pending) ;;
       slow_down) interval=$(( interval + 5 )) ;;
-      *)
+      # やり直しても通らない error だけ、状態を消す。理由: 一時的な障害で、許可済みのログインを捨てない。
+      expired_token | authorization_declined | access_denied | bad_verification_code | invalid_grant)
         rm -f "$LOGIN_FILE"
-        die "ログインに失敗した: $(token_error "$response")"
+        die "ログインに失敗した。m365xl login をやり直す: $(token_error "$response")"
         ;;
+      *) die "ログインを確かめられない。もう一度 m365xl login を実行する: $(token_error "$response")" ;;
     esac
     (( $(date +%s) + interval < deadline )) || return 1
     sleep "$interval"
@@ -367,7 +378,7 @@ cmd_login() {
 
   if [[ -t 0 ]]; then
     printf '完了を待っている…\n' >&2
-    [[ -z "$fresh" ]] || sleep "$(jq -rb '.interval // 5' "$LOGIN_FILE")"
+    [[ -z "$fresh" ]] || sleep "$(jq -rb '.interval' "$LOGIN_FILE")"
     if ! login_poll "$expires"; then
       rm -f "$LOGIN_FILE"
       die "ログインが時間切れになった。m365xl login をやり直す"
