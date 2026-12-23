@@ -330,7 +330,7 @@ login_start() {
 
 # login_poll <期限の時刻>: 許可を待つ。ログインできたら 0、期限まで許可が無ければ 1 を返す。
 login_poll() {
-  local deadline="$1" device_code interval response error left
+  local deadline="$1" device_code interval response error left status
   device_code="$(jq -rb '.device_code' "$LOGIN_FILE")"
   interval="$(jq -rb '.interval' "$LOGIN_FILE")"
   while :; do
@@ -338,9 +338,13 @@ login_poll() {
     left=$(( deadline - $(date +%s) ))
     (( left > 0 )) || return 1
     TOKEN_MAX_TIME=$(( left < 60 ? left : 60 ))
-    response="$(token_post 'urn:ietf:params:oauth:grant-type:device_code' device_code "$device_code")" \
-      || die "token の取得で通信に失敗した。もう一度 m365xl login を実行する"
+    response="$(token_post 'urn:ietf:params:oauth:grant-type:device_code' device_code "$device_code")" && status=0 || status=$?
     TOKEN_MAX_TIME=60
+    # 期限で打ち切った通信は、許可が無いまま期限が来たものとして扱う。28 は curl の時間切れ。
+    if (( status == 28 && $(date +%s) >= deadline )); then
+      return 1
+    fi
+    (( status == 0 )) || die "token の取得で通信に失敗した。もう一度 m365xl login を実行する"
     if [[ -n "$(printf '%s' "$response" | jq -rb '.access_token // empty' 2>/dev/null)" ]]; then
       save_token "$response"
       rm -f "$LOGIN_FILE"
