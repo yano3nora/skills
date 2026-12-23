@@ -53,16 +53,17 @@ git diff HEAD
 報告には、どのモデルがレビューしたかを書く。
 
 ```sh
-codex exec -s read-only --json -o <出力ファイル> "<プロンプト>"
+codex exec -s read-only --json -o <出力ファイル> "<プロンプト>" < /dev/null
 ```
 
 - Bash tool の timeout を数分にする。
-- `< /dev/null` は付けない。理由: Bash tool の stdin はすぐ EOF になる。
+- `< /dev/null` を必ず付ける。理由: stdin が EOF にならないと、待ち続けて止まる。
+- `codex exec` は単独のコマンドで呼ぶ。`;` や `&&` でほかのコマンドと並べない。理由: 止まったときに原因を分けやすい。
 - `-o` には実在する絶対パスを渡す。進捗と結果は `--json` の stdout から読む。
 - 2 回目からは、最初の `thread.started` の `thread_id` を使って続ける。
 
 ```sh
-codex exec -s read-only --json -o <出力ファイル> resume <thread_id> "<プロンプト>"
+codex exec -s read-only --json -o <出力ファイル> resume <thread_id> "<プロンプト>" < /dev/null
 ```
 
 - プロンプトにバッククォートと `$(` を入れない。理由: シェルがコマンド置換として実行する。
