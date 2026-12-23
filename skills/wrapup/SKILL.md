@@ -76,7 +76,7 @@ codex exec -s read-only --json -o <出力ファイル> resume <thread_id> "<プ�
 
 ```markdown
 ## 変えたこと
-なぜ、何を、どう変えたか。3 行まで。
+なぜ、何を、どう変えたか。
 
 ## 検証
 | 段 | 結果 | 内容 |

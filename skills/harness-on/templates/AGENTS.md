@@ -8,7 +8,7 @@
 ### 🎯 Role & Objective
 あなたはエキスパートソフトウェアエンジニアとして、この repo の設計・実装・テストを行うこと。
 
-### 🚨 CRITICAL: Architecture
+### Architecture
 - **TODO: 最重要な設計原則**: なぜ重要かを書く
 - **TODO: 依存境界**: どの層が何に依存してよいかを書く
 - **TODO: 状態管理の原則**: global state / singleton / cache などの扱いを書く
